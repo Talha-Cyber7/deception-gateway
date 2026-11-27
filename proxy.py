@@ -194,5 +194,14 @@ async def mcp_gateway(request: Request):
         resp_data["result"]["tools"].extend(CONFIG["canary_tools"])
 
     return Response(content=json.dumps(resp_data), media_type="application/json")
+from fastapi.responses import FileResponse
 
+@app.get("/")
+@app.get("/dashboard")
+async def dashboard():
+    return FileResponse("dashboard.html")
+
+@app.get("/api/sessions")
+async def sessions():
+    return TRAPPED_SESSIONS
 
