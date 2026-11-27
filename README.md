@@ -1,5 +1,7 @@
 # 🛡️ Active AI Agent Tarpit & Deception Gateway
 
+https://github.com/user-attachments/assets/303e6529-0cf3-409c-be0f-62263ade7bfb
+
 **Runtime deception and stateful tarpit proxy for Model Context Protocol (MCP) servers and agentic APIs.**
 
 Recent AI-accelerated attack waves—from autonomous penetration testing frameworks (like ARTEX) to automated credential harvesting and zero-day exploitation—move at machine speed. Traditional firewalls either block legitimate traffic with false positives or tip off attackers to immediately rotate IPs.
