@@ -23,11 +23,9 @@ This gateway sits as a **sub-5ms reverse proxy** in front of your MCP server or 
 ```bash
 git clone https://github.com
 cd deception-gateway
-
 python -m venv venv
-source venv/bin/activate  # On Windows: .\venv\Scripts\Activate.ps1
+.\venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-
 uvicorn proxy:app --port 8090
 ```
 
