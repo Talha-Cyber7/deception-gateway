@@ -47,7 +47,7 @@ With the gateway running on port `8090`, open a second terminal and run the incl
 python test_attack.py
 ```
 
-Then open **`http://127.0.0`** in your browser to inspect the trapped agent's full kill chain in real time.
+Then open **`http://127.0.0.1:8090`** in your browser to inspect the trapped agent's full kill chain in real time.
 
 ---
 
