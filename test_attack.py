@@ -1,7 +1,7 @@
 import httpx
 
 GATEWAY_URL = "http://localhost:8090/mcp"
-HEADERS = {"X-Session-ID": "agent-session-999"}
+HEADERS = {"Mcp-Session-Id": "agent-session-999"}
 
 with httpx.Client(timeout=10.0) as client:
     print("1. Normal Agent lists available tools...")

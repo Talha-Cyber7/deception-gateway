@@ -5,7 +5,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY config.yaml proxy.py ./
+COPY config.yaml proxy.py dashboard.html ./
 
 EXPOSE 8090
 

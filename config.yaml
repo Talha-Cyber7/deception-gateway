@@ -1,11 +1,11 @@
 target_mcp_url: "http://localhost:3000/mcp"
 slack_webhook_url: ""
 
-# Optional: Add a free Groq API key (from ://groq.com) for dynamic AI tarpit responses.
+# Optional: Add a free Groq API key (from https://groq.com) for dynamic AI tarpit responses.
 # Leave blank ("") to use the built-in realistic synthetic engine with zero external calls.
 groq_api_key: ""
 
-# Behavioral detection thresholds (catches automated scanners like ARTEX even if they avoid canary tools)
+# Behavioral detection thresholds (catches automated scanners even if they avoid canary tools)
 max_requests_per_10s: 8
 suspicious_patterns:
   - "../"
