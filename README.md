@@ -6,7 +6,11 @@
 
 **by [CryoTrap Security](#about-cryotrap)** · open source · Apache-2.0
 
-<!-- DEMO VIDEO: edit this file on GitHub and drag cryotrap-demo.mp4 onto this line -->
+
+
+https://github.com/user-attachments/assets/25a3f36c-21da-46b4-8bc1-ed77e24d30de
+
+
 
 **A runtime deception proxy for Model Context Protocol (MCP) servers.** It sits in front of your MCP
 server and lists a few canary tools next to your real ones. Agents that reach for them, whether
