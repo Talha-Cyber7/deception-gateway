@@ -1,0 +1,14 @@
+.git
+.github
+venv
+.venv
+__pycache__
+*.pyc
+.env
+data
+tests
+evals
+bench
+demo
+*.mp4
+.pytest_cache

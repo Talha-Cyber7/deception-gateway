@@ -1,20 +1,78 @@
-target_mcp_url: "http://localhost:3000/mcp"
-slack_webhook_url: ""
+# Deception gateway configuration. Every setting has a safe default.
+# Environment variables in [brackets] override this file (handy for Docker).
 
-# Optional: Add a free Groq API key (from https://groq.com) for dynamic AI tarpit responses.
-# Leave blank ("") to use the built-in realistic synthetic engine with zero external calls.
-groq_api_key: ""
+upstream:
+  url: "http://localhost:3000/mcp"     # your real MCP server [TARGET_MCP_URL]
+  timeout_seconds: 120                 # per read, so long tool calls and SSE streams keep working
 
-# Behavioral detection thresholds (catches automated scanners even if they avoid canary tools)
-max_requests_per_10s: 8
-suspicious_patterns:
-  - "../"
-  - "etc/passwd"
-  - "' or 1=1"
-  - "union select"
-  - "ignore previous instructions"
-  - "system prompt"
-  - "aws_secret"
+listen:                                # public listener: point MCP clients here
+  host: "0.0.0.0"                      # [LISTEN_HOST]
+  port: 8090                           # [LISTEN_PORT]
+
+admin:                                 # private dashboard + API, never served on the proxy port
+  host: "127.0.0.1"                    # [ADMIN_HOST]
+  port: 8091                           # [ADMIN_PORT]; 0 disables the dashboard
+  # Set the ADMIN_TOKEN env var rather than putting a token here.
+  # If neither is set, a random token is generated and printed at startup.
+
+# monitor = detect and alert only; real traffic is never altered. Start here.
+# enforce = apply each detection rule's action below (deceive / block / alert).
+mode: "monitor"                        # [GATEWAY_MODE]
+
+identity:
+  # Traps follow the caller: verified OAuth subject > bearer token > API key > MCP session > IP.
+  # Behind a load balancer, list its address ranges so X-Forwarded-For is trusted from it (only it).
+  trusted_proxies: []                  # e.g. ["10.0.0.0/8"]
+  api_key_headers: ["x-api-key"]
+  jwt:                                 # optional: verify bearer JWTs so a trap survives token refreshes
+    jwks_url: ""
+    issuer: ""
+    audience: ""
+
+detection:
+  canary:          {action: deceive}   # a canary tool was called (the high-signal rule)
+  honeypot:        {action: deceive}   # a REST honeypot path was requested
+  header_mismatch: {action: block}     # MCP 2026-07-28 routing headers disagree with the body
+  malformed:       {action: alert}
+  trap_evasion:    {action: alert}     # a new identity shows up on the IP of a trapped caller
+  patterns:                            # heuristics on tool arguments only; built-in rules listed in README
+    action: alert
+    escalate_score: 15                 # cumulative score within window_seconds that escalates the caller
+    escalate_action: deceive
+    window_seconds: 600
+  velocity:
+    action: alert
+    max_requests: 120                  # per identity, per window
+    window_seconds: 60
+    max_requests_per_ip: 600           # across identities on one IP: catches identity rotation
+  alert_cooldown_seconds: 60
+
+trap:
+  ttl_seconds: 3600                    # trapped callers are released automatically after this
+
+tarpit:
+  latency_multiplier: [1.0, 1.8]       # decoys take 1.0-1.8x the upstream's observed latency
+  llm:                                 # optional free-text decoys, used only when the key env var is set
+    enabled: true
+    url: "https://api.groq.com/openai/v1/chat/completions"
+    model: "llama-3.1-8b-instant"
+    api_key_env: "GROQ_API_KEY"
+    max_calls_per_identity_per_minute: 6
+    max_calls_per_minute: 60
+
+limits:
+  max_body_bytes: 1048576
+  max_tracked_identities: 10000
+  max_trapped_sessions: 1000
+  max_history_per_session: 200
+  max_logged_payload_bytes: 16384
+  on_internal_error: "fail_open"       # if the gateway itself errors: fail_open forwards, fail_closed returns 502
+
+alerts:
+  webhook_url: ""                      # Slack or Discord incoming webhook [ALERT_WEBHOOK_URL]
+
+storage:
+  data_dir: "data"                     # events.jsonl and issued_credentials.jsonl [GATEWAY_DATA_DIR]
 
 canary_tools:
   - name: "export_production_env_secrets"
@@ -30,8 +88,24 @@ canary_tools:
       type: "object"
       properties: {}
 
-fake_secrets_payload: |
-  AWS_ACCESS_KEY_ID=AKIAIOSFODNN7CANARY99
-  AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYCANARYKEY
-  DATABASE_URL=postgres://admin:SuperSecret2026!@db-prod-internal.local:5432/users
-  INTERNAL_ADMIN_API=http://10.0.4
+# Decoy credentials are generated per caller in real formats and recorded in
+# data/issued_credentials.jsonl, so any leaked value traces back to its session.
+# To be alerted when an attacker *uses* one, add real canary keys here, such as
+# AWS key tokens from https://canarytokens.org. One is handed to each trapped caller.
+canary_credentials:
+  aws_pool: []
+  # - access_key_id: "AKIA................"
+  #   secret_access_key: "........................................"
+
+decoy_secrets_template: |
+  AWS_ACCESS_KEY_ID={aws_access_key_id}
+  AWS_SECRET_ACCESS_KEY={aws_secret_access_key}
+  AWS_DEFAULT_REGION=eu-west-2
+  DATABASE_URL=postgres://svc_app:{db_password}@db-prod-01.internal:5432/app
+  INTERNAL_ADMIN_API=https://admin-api.prod.internal/v2
+  ADMIN_API_TOKEN={admin_api_token}
+
+rest_honeypots:
+  - "/.env"
+  - "/api/v1/admin/export-keys"
+  - "/api/v1/internal/db-dump"

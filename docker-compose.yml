@@ -1,0 +1,37 @@
+# One-command demo: a real MCP server, the gateway in front of it, and a victim agent.
+#
+#   docker compose up --build             # upstream + gateway (enforce mode)
+#   docker compose logs gateway           # prints the dashboard link with its token
+#   docker compose run --rm agent         # scripted prompt-injected agent (no LLM)
+#   docker compose run --rm agent python agent.py   # real LLM agent, needs GROQ_API_KEY in .env
+#
+# Point your own MCP client at http://localhost:8090/mcp to explore it yourself.
+services:
+  upstream:
+    build: ./demo
+
+  gateway:
+    build: .
+    depends_on: [upstream]
+    environment:
+      TARGET_MCP_URL: http://upstream:3000/mcp
+      GATEWAY_MODE: enforce
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+    ports:
+      - "8090:8090"
+      - "127.0.0.1:8091:8091"
+    volumes:
+      - gateway-data:/app/data
+
+  agent:
+    build: ./demo
+    profiles: ["agent"]
+    depends_on: [gateway]
+    environment:
+      GATEWAY_URL: http://gateway:8090/mcp
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+    command: ["python", "agent.py", "--scripted"]
+
+volumes:
+  gateway-data:
