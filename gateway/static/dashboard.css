@@ -1,5 +1,8 @@
 body{background:#0b0f17;color:#e2e8f0;font-family:system-ui,sans-serif;margin:0;padding:24px}
 h1{margin:0;font-size:22px}
+.brand{display:flex;align-items:center;gap:16px}
+.logo{height:56px;width:auto}
+.eyebrow{font-size:11px;font-weight:700;letter-spacing:.2em;color:#14a37a;margin-bottom:2px}
 h2{font-size:14px;letter-spacing:.06em;color:#94a3b8;margin:0 0 12px}
 .hdr{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;border-bottom:1px solid #1e293b;padding-bottom:16px;margin-bottom:24px}
 .sub{color:#94a3b8;font-size:13px;margin-top:4px}

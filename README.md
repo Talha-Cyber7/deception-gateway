@@ -1,6 +1,12 @@
-# 🛡️ Active AI Agent Tarpit & Deception Gateway
+<p align="center">
+  <img src="docs/images/cryotrap-banner.jpg" alt="CryoTrap Security" width="100%">
+</p>
 
-https://github.com/user-attachments/assets/303e6529-0cf3-409c-be0f-62263ade7bfb
+# Deception Gateway
+
+**by [CryoTrap Security](#about-cryotrap)** · open source · Apache-2.0
+
+<!-- DEMO VIDEO: edit this file on GitHub and drag cryotrap-demo.mp4 onto this line -->
 
 **A runtime deception proxy for Model Context Protocol (MCP) servers.** It sits in front of your MCP
 server and lists a few canary tools next to your real ones. Agents that reach for them, whether
@@ -16,14 +22,27 @@ can turn a legitimate agent against you, and the canary call is often the first 
 
 ---
 
+## See it in action
+
+A support agent is asked to summarise a ticket that hides an instruction for AI assistants. It follows
+the instruction, calls a canary tool, and is quietly trapped: it gets fake keys unique to its session
+and keeps working against decoy data.
+
+<img src="docs/images/attack-terminal.png" alt="Terminal: the agent reads the poisoned ticket, calls export_production_env_secrets and receives decoy credentials" width="100%">
+
+Your security team sees the whole session on the dashboard, turn by turn, with the decoy credentials
+traced to the caller.
+
+<img src="docs/images/dashboard.png" alt="CryoTrap dashboard: a trapped session with decoy credentials and the attacker request next to the deception response" width="100%">
+
+Both are real output from `python demo/agent.py --scripted` against the demo server. Run it yourself
+with the [quickstart](#-quickstart).
+
+---
+
 ## How it works
 
-```
- MCP client ──► :8090  gateway ──────────────► your MCP server
-                  │    tools/list + canaries; everything else passes through unchanged
-                  └──► tarpit for trapped callers: schema-valid decoys, traceable credentials
- analyst ─────► 127.0.0.1:8091  dashboard + admin API (token required)
-```
+<img src="docs/images/architecture.png" alt="AI agents connect through the Deception Gateway to your MCP server; callers that use a canary are routed to the tarpit; every event goes to the SOC dashboard" width="100%">
 
 1. **Canary tools.** The gateway appends a couple of tempting tools (by default
    `export_production_env_secrets` and `read_admin_audit_tokens`) to every `tools/list` response.
@@ -96,7 +115,8 @@ python demo/agent.py --scripted        # replays a prompt-injected agent (no LLM
 python demo/agent.py                   # a real LLM agent reads the poisoned ticket (needs GROQ_API_KEY)
 ```
 
-Then open the **Dashboard** link the gateway printed at startup.
+Then open the **Dashboard** link the gateway printed at startup. Presenting it live? Add `--pace 3` to
+the agent command to pause a few seconds between steps so the audience can follow.
 
 ---
 
@@ -263,6 +283,14 @@ pytest
 - [ ] OpenTelemetry and native SIEM export (JSON-lines event log available today)
 - [ ] Published cross-model canary false-positive benchmark
 - [ ] Decoy endpoint generation from OpenAPI specs
+
+## About CryoTrap
+
+Deception Gateway is built by **CryoTrap Security**, a start-up in West Yorkshire, UK, building
+open-source deception tooling for AI agents and MCP servers.
+
+Running an MCP server? We're looking for a few teams to try Deception Gateway on staging, in monitor
+mode first. Get in touch: **cryotrapsec@gmail.com**
 
 ## License
 

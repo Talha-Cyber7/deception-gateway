@@ -1,3 +1,3 @@
-"""Active AI Agent Tarpit & Deception Gateway."""
+"""Deception Gateway by CryoTrap: a runtime deception proxy for MCP servers."""
 
-__version__ = "0.3.0"
+__version__ = "0.3.1"

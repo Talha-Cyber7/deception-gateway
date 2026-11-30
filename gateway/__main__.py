@@ -30,7 +30,7 @@ def main() -> None:
         sockets.append(uvicorn.Config(app, host=settings.admin.host, port=settings.admin.port).bind_socket())
 
     shown_host = "localhost" if settings.listen.host in ("0.0.0.0", "::") else settings.listen.host
-    lines = [f"\nDeception gateway v{__version__}  mode={settings.mode.upper()}  ({MODE_HINTS[settings.mode]})",
+    lines = [f"\nCryoTrap Deception Gateway v{__version__}  mode={settings.mode.upper()}  ({MODE_HINTS[settings.mode]})",
              f"  MCP endpoint : http://{shown_host}:{settings.listen.port}{settings.upstream.mcp_path}"
              f"  ->  {settings.upstream.url}"]
     if settings.admin.port:

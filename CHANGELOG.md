@@ -1,6 +1,15 @@
 # Changelog
 
-## 0.3.0 (unreleased)
+## 0.3.1
+
+- CryoTrap branding: logo and "CryoTrap Security" in the dashboard header and favicon, and in the
+  startup banner.
+- README: banner, real screenshots (terminal and dashboard), architecture diagram, a slot for the demo
+  video, and an About CryoTrap section.
+- Dashboard: an open session replay no longer blinks when the page refreshes every 2 seconds.
+- Demo agent: `--pace SECONDS` pauses between steps, for live demos and recordings.
+
+## 0.3.0
 
 A rebuild that keeps the idea (canary tools, a tarpit, a replay dashboard) and makes it safe to put
 in front of a real MCP server. It's now a small package (`gateway/`), run with `python -m gateway`.

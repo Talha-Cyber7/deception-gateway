@@ -2,7 +2,8 @@
 // Everything the API returns can contain attacker-controlled text.
 // Render it with textContent only - never innerHTML.
 
-const state = { token: null, open: new Set(), timer: null };
+// turns: one container per session, reused across refreshes so an open replay never blinks.
+const state = { token: null, open: new Set(), timer: null, turns: new Map() };
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -114,7 +115,11 @@ function sessionCard(session) {
     (session.external_alerts ? ` • ${session.external_alerts} external credential alerts` : ""));
 
   const actions = el("div", "card-actions");
-  const turnsBox = el("div");
+  let turnsBox = state.turns.get(session.key);
+  if (!turnsBox) {
+    turnsBox = el("div");
+    state.turns.set(session.key, turnsBox);
+  }
   const toggle = el("button", "btn small", state.open.has(session.key) ? "Hide turns" : "Show turns");
   toggle.type = "button";
   toggle.addEventListener("click", () => {
@@ -133,6 +138,7 @@ function sessionCard(session) {
   }
   card.append(head, meta, actions, turnsBox);
   if (state.open.has(session.key)) renderTurns(turnsBox, session.key).catch(() => {});
+  else turnsBox.replaceChildren();
   return card;
 }
 
@@ -147,6 +153,8 @@ async function refresh() {
     renderHeader(data);
     renderEvents(data.events);
     const container = document.getElementById("sessions");
+    const live = new Set(data.sessions.map((session) => session.key));
+    for (const key of state.turns.keys()) if (!live.has(key)) state.turns.delete(key);
     if (!data.sessions.length) {
       container.replaceChildren(el("div", "empty",
         "Armed and monitoring. Canary tools are injected into tools/list. No trapped sessions yet."));
@@ -179,6 +187,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!state.token || !confirm("Clear all trapped sessions, detections and counters?")) return;
     await api("/api/reset", { method: "POST" });
     state.open.clear();
+    state.turns.clear();
     refresh();
   });
   state.token = readToken();
