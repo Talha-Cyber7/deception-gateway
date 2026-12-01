@@ -1,7 +1,7 @@
 """Detection rules. They only produce Findings; the proxy decides what to do.
 
-Canary calls are the high-signal rule. Pattern and velocity rules are
-heuristics, so by default they raise alerts instead of trapping anyone.
+Canary calls are the high-signal rule. Pattern, velocity and agent-instruction
+rules are heuristics, so by default they raise alerts instead of trapping anyone.
 """
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 
 from .config import Settings
 from .identity import Caller
+from .injection import InstructionScanner, ScanResult
 from .store import Store, Tracked
 
 PROTOCOL_VERSION_META = "io.modelcontextprotocol/protocolVersion"
@@ -110,12 +111,22 @@ def scanned_values(message: dict) -> Iterator[str]:
         yield params["uri"]
 
 
+def agent_instructions_finding(rule: str, action: str, where: str, result: ScanResult) -> Finding:
+    detail = {"score": result.score, "signals": result.labels, "snippet": result.snippet}
+    if result.hidden_text:
+        detail["hidden_text"] = result.hidden_text
+    reason = f"Instructions aimed at AI agents {where} ({'; '.join(result.labels)})"
+    return Finding(rule, action, reason, detail)
+
+
 class Detector:
-    def __init__(self, settings: Settings, store: Store):
+    def __init__(self, settings: Settings, store: Store, scanner: InstructionScanner | None = None):
         self.settings = settings
         self.store = store
         self.canary_names = {tool.name for tool in settings.canary_tools}
         self.rules = [(rule, re.compile(rule.regex)) for rule in settings.detection.patterns.rules]
+        self.scanner = scanner or InstructionScanner(settings.detection.agent_instructions.min_score,
+                                                     known_tools=lambda: self.canary_names)
 
     def is_canary_call(self, message: dict) -> bool:
         params = message.get("params")
@@ -158,6 +169,8 @@ class Detector:
                         tracked.pattern_hits.append((now, rule.score))
                         findings.append(Finding("pattern", cfg.patterns.action, f"Pattern: {rule.name}",
                                                 {"pattern": rule.name, "score": rule.score}))
+            if finding := self.instructions_in_arguments(message):
+                findings.append(finding)
 
         patterns = cfg.patterns
         while tracked.pattern_hits and now - tracked.pattern_hits[0][0] > patterns.window_seconds:
@@ -173,6 +186,36 @@ class Detector:
                                         f"New identity from the IP of trapped caller {self.store.traps[other].label}",
                                         {"trapped_key": other}))
         return findings
+
+    def instructions_in_arguments(self, message: dict) -> Finding | None:
+        """The write path: an agent sending text written for agents, e.g. into a memory, ticket or note."""
+        method = message.get("method")
+        params = message.get("params") if isinstance(message.get("params"), dict) else {}
+        if method not in ("tools/call", "prompts/get") or params.get("name") in self.canary_names:
+            return None
+        result = self.scanner.scan_value(params.get("arguments"))
+        if result is None:
+            return None
+        finding = agent_instructions_finding("agent_instructions", self.settings.detection.agent_instructions.in_arguments.action,
+                                             f"in arguments to {params.get('name')}", result)
+        finding.detail["tool"] = params.get("name")
+        return finding
+
+    def instructions_in_result(self, method: str, target, result_value) -> Finding | None:
+        """The read path: a tool result or resource handing an agent text written for agents."""
+        parts = []
+        if method == "tools/call" and isinstance(result_value, dict):
+            parts = [result_value.get("content"), result_value.get("structuredContent")]
+        elif method == "resources/read" and isinstance(result_value, dict):
+            parts = [[item.get("text") for item in result_value.get("contents") or [] if isinstance(item, dict)]]
+        result = self.scanner.scan_value(parts)
+        if result is None:
+            return None
+        what = f"in the result of {target}" if method == "tools/call" else f"in resource {target}"
+        finding = agent_instructions_finding("agent_instructions_result",
+                                             self.settings.detection.agent_instructions.in_results.action, what, result)
+        finding.detail["source"] = target
+        return finding
 
 
 def decide(findings: list[Finding], mode: str) -> tuple[str | None, Finding | None]:

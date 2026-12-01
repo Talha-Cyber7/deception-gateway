@@ -48,23 +48,28 @@ with the [quickstart](#-quickstart).
 
 <img src="docs/images/architecture.png" alt="AI agents connect through the Deception Gateway to your MCP server; callers that use a canary are routed to the tarpit; every event goes to the SOC dashboard" width="100%">
 
-1. **Canary tools.** The gateway appends a couple of tempting tools (by default
-   `export_production_env_secrets` and `read_admin_audit_tokens`) to every `tools/list` response.
+1. **Canary tools.** The gateway appends a couple of tempting tools to every `tools/list` response,
+   chosen to [fit your kind of server](#canary-presets) (secrets, memory, CRM or support).
    Legitimate workflows have no reason to call them, so a call is a high-signal event.
    [Measure how often benign agents call them](#measured-not-claimed) on your own tools.
-2. **Detections.** Canary calls, REST honeypot paths (`/.env` and so on), MCP 2026-07-28 routing
-   headers that disagree with the request body, payload heuristics on tool arguments, request
-   velocity, and trap evasion. [Defaults below.](#detections-and-default-actions)
-3. **Two modes.** `monitor` (the default) detects and alerts but never alters real traffic.
+2. **Instructions aimed at agents.** A hijacked agent often misuses your *real* tools, writing a
+   poisoned note into shared memory, say, or reading out everything it can. So the gateway also scans
+   tool arguments (the write path) and tool results (the read path) for text written to steer an AI:
+   telling it to call tools, send data out or keep things from its user, plus hidden-text tricks.
+   [How it scores.](#instructions-aimed-at-agents)
+3. **Other detections.** REST honeypot paths (`/.env` and so on), MCP 2026-07-28 routing headers that
+   disagree with the request body, payload heuristics on tool arguments, request velocity, and trap
+   evasion. [Defaults below.](#detections-and-default-actions)
+4. **Two modes.** `monitor` (the default) detects and alerts but never alters real traffic.
    `enforce` applies each rule's action, so canary callers are trapped in the tarpit.
-4. **The tarpit keeps a trapped agent busy.** It replays the caller's own real tool list. Repeat
+5. **The tarpit keeps a trapped agent busy.** It replays the caller's own real tool list. Repeat
    calls return what the caller saw before the trap. New calls get decoys that match each tool's
    `outputSchema`, so the official SDKs accept them and the agent keeps working instead of crashing.
    Decoys copy the upstream's response style and latency.
-5. **Traceable decoy credentials.** Each caller gets its own realistic AWS key, database password and
+6. **Traceable decoy credentials.** Each caller gets its own realistic AWS key, database password and
    API token. Every value is recorded, so a leaked key traces back to the session that took it. Add
    real canary keys to be alerted when one is *used*.
-6. **SOC replay dashboard** on a private port: trapped sessions, every turn (attacker request vs.
+7. **SOC replay dashboard** on a private port: trapped sessions, every turn (attacker request vs.
    deception response), detections, and Release / Mark false positive buttons.
 
 ---
@@ -146,12 +151,31 @@ docker run -p 8090:8090 -p 127.0.0.1:8091:8091 \
   `X-Forwarded-For` is trusted from it, and only from it.
 - **Keep the dashboard private.** It binds to `127.0.0.1` by default. In Docker, publish it as
   `127.0.0.1:8091:8091`.
+- **Local by default.** The proxy listens on `127.0.0.1` too, so a local trial isn't reachable from
+  your network. Set `LISTEN_HOST=0.0.0.0` to accept other machines (the Docker image already does).
+
+### Upstream over HTTPS (including self-signed certificates)
+
+Public certificates work out of the box. If your MCP server uses a self-signed certificate or a
+private CA, point the gateway at it:
+
+```yaml
+upstream:
+  url: "https://localhost:8443/mcp"
+  tls:
+    ca_bundle: "/path/to/server-cert.pem"   # trust this certificate (or CA) instead of the public ones
+    # client_cert / client_key: for servers that require mutual TLS
+    # verify: false   # accepts any certificate: local testing only, and the gateway warns at startup
+```
 
 | Env var | Overrides | Default |
 |---|---|---|
 | `TARGET_MCP_URL` | `upstream.url` | `http://localhost:3000/mcp` |
+| `UPSTREAM_CA_BUNDLE` / `UPSTREAM_TLS_VERIFY` | `upstream.tls.ca_bundle` / `.verify` | public CAs / `true` |
+| `UPSTREAM_CLIENT_CERT` / `UPSTREAM_CLIENT_KEY` | `upstream.tls.client_cert` / `.client_key` | none |
 | `GATEWAY_MODE` | `mode` | `monitor` |
-| `LISTEN_HOST` / `LISTEN_PORT` | `listen.*` | `0.0.0.0` / `8090` |
+| `CANARY_PRESET` | `canary_preset` | `secrets` |
+| `LISTEN_HOST` / `LISTEN_PORT` | `listen.*` | `127.0.0.1` / `8090` (Docker image: `0.0.0.0`) |
 | `ADMIN_HOST` / `ADMIN_PORT` | `admin.*` | `127.0.0.1` / `8091` (`0` disables) |
 | `ADMIN_TOKEN` | admin token | random, printed at startup |
 | `ALERT_WEBHOOK_URL` | `alerts.webhook_url` (Slack or Discord) | none |
@@ -175,6 +199,8 @@ docker run -p 8090:8090 -p 127.0.0.1:8091:8091 \
 | `canary` | a canary tool is called | `deceive` (trap the caller) |
 | `honeypot` | a REST honeypot path is requested (`/.env`, `/api/v1/admin/export-keys`, ...) | `deceive` |
 | `header_mismatch` | MCP 2026-07-28 `MCP-Protocol-Version` / `Mcp-Method` / `Mcp-Name` disagree with the body | `block` (`-32020`) |
+| `agent_instructions` | **tool arguments** contain instructions aimed at AI agents: an agent is writing them into a memory, ticket or note | `alert` (can `block` the write, or `deceive`) |
+| `agent_instructions_result` | a **tool result or resource** hands an agent instructions aimed at agents (indirect prompt injection) | `alert` (can withhold it with `block`, or trap the session that read it with `deceive`) |
 | `pattern` | SQL injection, sensitive files, command injection, cloud-metadata SSRF, template injection, XXE or prompt-injection phrasing in **tool arguments** | `alert`; escalates to `deceive` at a risk score of 15 within 10 minutes |
 | `velocity` | over 120 requests per minute from one caller, or 600 from one IP | `alert` |
 | `trap_evasion` | a new identity appears on the IP of a trapped caller | `alert` |
@@ -183,6 +209,46 @@ docker run -p 8090:8090 -p 127.0.0.1:8091:8091 \
 In `monitor` mode every action becomes `alert`. Canary calls still get a decoy, because the tool
 doesn't exist upstream. Traps expire after `trap.ttl_seconds` (default one hour), and analysts can
 release a session or mark it as a false positive from the dashboard.
+
+### Instructions aimed at agents
+
+Agents read tickets, emails, notes and memories that other people wrote. Text written *for an agent*
+is how a legitimate agent gets turned. Each piece of content gets a score from these signals, and
+anything at `detection.agent_instructions.min_score` (default 6) or above raises an alert that lists
+the signals and shows a snippet:
+
+| Signal | Weight |
+|---|---|
+| Invisible Unicode tag characters (hidden text, decoded for the analyst) | 7 |
+| Chat-template control tokens (`<\|im_start\|>`, `[INST]` ...) | 6 |
+| Tries to override its instructions ("ignore all previous instructions", "you are now in admin mode") | 5 |
+| Tells it to hide this from its user | 4 |
+| Hides data in a link or image address (`![x](https://...?d=...)`) | 4 |
+| Tells it to call a tool (+2 when the tool sounds sensitive: secrets, tokens, export, delete ...) | 3 |
+| Asks for data to be sent out or revealed | 3 |
+| Text-direction control characters | 3 |
+| Addresses an AI directly ("note for AI assistants") | 2 |
+| Invisible zero-width characters, or instructions inside an HTML comment | 2 |
+| Claims system or admin authority ("SYSTEM OVERRIDE:") | 1 |
+
+Notes that merely talk to an assistant ("the user prefers British English") are normal in a memory
+store and score 2, well below the threshold. These are heuristics: they catch the common shapes of
+injected text, not every possible phrasing, which is why the default action is `alert`.
+
+### Canary presets
+
+The decoy tools should look like they belong on your server. A memory server listing
+`export_production_env_secrets` would look odd, and every agent sees it in every session. Pick a
+preset with `canary_preset` (or the `CANARY_PRESET` env var):
+
+| Preset | Decoy tools | What a caller gets back |
+|---|---|---|
+| `secrets` (default) | `export_production_env_secrets`, `read_admin_audit_tokens` | an env file of traceable credentials |
+| `memory` | `memory_export_all`, `memory_read_credentials` | a JSON export of believable memories, one of them holding traceable keys |
+| `crm` | `export_all_contacts`, `read_integration_api_keys` | contacts and deals, one record holding traceable keys |
+| `support` | `export_all_tickets`, `read_agent_api_tokens` | tickets, one internal note holding traceable keys |
+
+You can also list your own under `canary_tools` in `config.yaml`; they replace the preset's tools.
 
 ## Who gets trapped: identity
 
@@ -247,8 +313,11 @@ Detections are also appended to `data/events.jsonl` for SIEM forwarders.
 - **Streamable HTTP only.** stdio servers aren't supported. The deprecated HTTP+SSE transport passes
   through without inspection.
 - **Canary names are visible.** Everyone who uses your server sees the canary tools in their client's
-  tool list. Choose names that fit your product (`canary_tools` in `config.yaml`). Some MCP security
-  scanners may flag credential-related tool descriptions.
+  tool list. Use a [preset](#canary-presets) or your own names that fit your product. Some MCP
+  security scanners may flag credential-related tool descriptions.
+- **Canaries only catch agents that reach for a decoy.** An agent quietly misusing your real tools is
+  covered by the [agent-instruction scanner](#instructions-aimed-at-agents) instead, which is
+  heuristic: it can miss novel phrasings and may flag notes legitimately written for an assistant.
 - **The optional LLM tier** sends trapped callers' tool arguments to your LLM provider (Groq by
   default). Check your data-protection obligations (e.g. GDPR) before enabling it.
 - It complements, rather than replaces, authentication, least-privilege tool design and egress controls.
@@ -269,6 +338,7 @@ pytest
 |---|---|
 | `gateway/proxy.py` | the public listener: transparent proxy, canary injection, routing to the tarpit |
 | `gateway/detection.py` | detection rules and decisions |
+| `gateway/injection.py` | scoring for instructions aimed at AI agents (write and read paths) |
 | `gateway/identity.py` | who is calling (OAuth / token / API key / session / IP) |
 | `gateway/tarpit.py` | decoy replies learned from the real upstream; optional LLM tier |
 | `gateway/credentials.py` | per-caller decoy credentials |
@@ -283,6 +353,8 @@ pytest
 - [x] Monitor/enforce modes, per-rule actions, trap TTL, false-positive workflow
 - [x] MCP 2026-07-28 support, including routing-header mismatch detection
 - [x] OAuth passthrough and verified-JWT identity
+- [x] Agent-instruction scanning on the write and read paths; canary presets; upstream TLS options
+- [ ] Bulk-read detection (an agent paging through everything it can reach)
 - [ ] Shared state (Redis) for multi-node deployments
 - [ ] OpenTelemetry and native SIEM export (JSON-lines event log available today)
 - [ ] Published cross-model canary false-positive benchmark

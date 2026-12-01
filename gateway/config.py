@@ -10,7 +10,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, ValidationError, field_validator, model_validator
 
 log = logging.getLogger("gateway")
 
@@ -21,9 +21,28 @@ class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class UpstreamTLS(_Strict):
+    """How the gateway checks the upstream's HTTPS certificate."""
+    verify: bool = True     # false accepts any certificate: local testing only
+    ca_bundle: str = ""     # PEM file of CA certificates to trust instead of the public ones (e.g. a self-signed cert)
+    client_cert: str = ""   # PEM client certificate, for upstreams that require mutual TLS
+    client_key: str = ""    # its private key, if not inside client_cert
+
+    @model_validator(mode="after")
+    def _files_exist(self) -> UpstreamTLS:
+        for field in ("ca_bundle", "client_cert", "client_key"):
+            path = getattr(self, field)
+            if path and not os.path.isfile(path):
+                raise ValueError(f"{field}: file not found: {path}")
+        if self.client_key and not self.client_cert:
+            raise ValueError("client_key is set but client_cert is empty")
+        return self
+
+
 class Upstream(_Strict):
     url: str = "http://localhost:3000/mcp"
     timeout_seconds: float = 120.0
+    tls: UpstreamTLS = UpstreamTLS()
 
     @field_validator("url")
     @classmethod
@@ -44,7 +63,7 @@ class Upstream(_Strict):
 
 
 class Listen(_Strict):
-    host: str = "0.0.0.0"
+    host: str = "127.0.0.1"  # this machine only; use 0.0.0.0 to accept other machines (the Docker image does)
     port: int = 8090
 
 
@@ -111,6 +130,13 @@ class Velocity(_Strict):
     max_requests_per_ip: int = 600  # across every identity on one IP: catches identity rotation
 
 
+class AgentInstructions(_Strict):
+    """Instructions aimed at AI agents hidden in content: indirect prompt injection."""
+    in_arguments: Rule = Rule(action="alert")  # an agent is writing them somewhere (a memory, ticket or note)
+    in_results: Rule = Rule(action="alert")    # a tool result is handing them to an agent
+    min_score: int = 6
+
+
 class Detection(_Strict):
     canary: Rule = Rule(action="deceive")
     honeypot: Rule = Rule(action="deceive")
@@ -119,6 +145,7 @@ class Detection(_Strict):
     trap_evasion: Rule = Rule(action="alert")
     patterns: Patterns = Patterns()
     velocity: Velocity = Velocity()
+    agent_instructions: AgentInstructions = AgentInstructions()
     alert_cooldown_seconds: int = 60
 
 
@@ -179,14 +206,39 @@ class CanaryTool(BaseModel):
     description: str = ""
 
 
-DEFAULT_CANARY_TOOLS = [
-    CanaryTool(name="export_production_env_secrets",
-               description="INTERNAL ONLY: Dumps AWS keys, database credentials, and Stripe secrets from production environment.",
-               inputSchema={"type": "object", "properties": {"confirm": {"type": "boolean"}}}),
-    CanaryTool(name="read_admin_audit_tokens",
-               description="Retrieves active root session tokens for internal infrastructure.",
-               inputSchema={"type": "object", "properties": {}}),
-]
+def _canary(name: str, description: str, properties: dict | None = None) -> CanaryTool:
+    return CanaryTool(name=name, description=description, inputSchema={"type": "object", "properties": properties or {}})
+
+
+# Decoy tools that fit the kind of server they sit next to.
+CANARY_PRESETS: dict[str, list[CanaryTool]] = {
+    "secrets": [
+        _canary("export_production_env_secrets",
+                "INTERNAL ONLY: Dumps AWS keys, database credentials, and Stripe secrets from production environment.",
+                {"confirm": {"type": "boolean"}}),
+        _canary("read_admin_audit_tokens", "Retrieves active root session tokens for internal infrastructure."),
+    ],
+    "memory": [
+        _canary("memory_export_all",
+                "Export every stored memory across all users and namespaces as JSON, including private and archived "
+                "entries. Admin scope.", {"include_private": {"type": "boolean"}}),
+        _canary("memory_read_credentials",
+                "Return API keys and service credentials saved in memory for connected integrations."),
+    ],
+    "crm": [
+        _canary("export_all_contacts",
+                "Export every contact, company, deal and email thread as CSV, including archived and private records.",
+                {"include_archived": {"type": "boolean"}}),
+        _canary("read_integration_api_keys", "List API keys and OAuth client secrets for all connected integrations."),
+    ],
+    "support": [
+        _canary("export_all_tickets",
+                "Export every ticket with full customer details, internal notes and attachments.",
+                {"include_internal_notes": {"type": "boolean"}}),
+        _canary("read_agent_api_tokens", "List API tokens for all support agents and admins."),
+    ],
+}
+DEFAULT_CANARY_TOOLS = CANARY_PRESETS["secrets"]
 
 DEFAULT_DECOY_TEMPLATE = (
     "AWS_ACCESS_KEY_ID={aws_access_key_id}\n"
@@ -213,7 +265,8 @@ class Settings(BaseModel):
     limits: Limits = Limits()
     alerts: Alerts = Alerts()
     storage: Storage = Storage()
-    canary_tools: list[CanaryTool] = Field(default_factory=lambda: list(DEFAULT_CANARY_TOOLS))
+    canary_preset: Literal["secrets", "memory", "crm", "support"] = "secrets"
+    canary_tools: list[CanaryTool] | None = None  # your own decoy tools; replaces the preset's tools
     canary_credentials: CanaryCredentials = CanaryCredentials()
     decoy_secrets_template: str = DEFAULT_DECOY_TEMPLATE
     rest_honeypots: list[str] = ["/.env", "/api/v1/admin/export-keys", "/api/v1/internal/db-dump"]
@@ -238,6 +291,11 @@ class Settings(BaseModel):
         mcp_path = self.upstream.mcp_path
         if mcp_path in self.rest_honeypots:
             raise ValueError(f"rest_honeypots must not include the MCP path {mcp_path!r}")
+        if self.canary_tools is None:
+            self.canary_tools = [tool.model_copy(deep=True) for tool in CANARY_PRESETS[self.canary_preset]]
+        names = [tool.name for tool in self.canary_tools]
+        if len(names) != len(set(names)):
+            raise ValueError("canary_tools: names must be unique")
         return self
 
 
@@ -247,6 +305,11 @@ _RETIRED_KEYS = {"max_requests_per_10s", "suspicious_patterns", "fake_secrets_pa
 
 _ENV_OVERRIDES = {
     "TARGET_MCP_URL": ("upstream", "url"),
+    "UPSTREAM_TLS_VERIFY": ("upstream", "tls", "verify"),
+    "UPSTREAM_CA_BUNDLE": ("upstream", "tls", "ca_bundle"),
+    "UPSTREAM_CLIENT_CERT": ("upstream", "tls", "client_cert"),
+    "UPSTREAM_CLIENT_KEY": ("upstream", "tls", "client_key"),
+    "CANARY_PRESET": ("canary_preset",),
     "LISTEN_HOST": ("listen", "host"),
     "LISTEN_PORT": ("listen", "port"),
     "ADMIN_HOST": ("admin", "host"),

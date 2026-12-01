@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.4.0
+
+Prompted by a careful code review from the maintainer of mcp-memory-service. Thank you, Heinrich.
+
+### Detection
+- New: **instructions aimed at AI agents**. Tool arguments (the write path, e.g. a poisoned note
+  written into shared memory) and tool or resource results (the read path, e.g. a ticket carrying
+  instructions for an assistant) are scored for text written to steer an agent: calls to tools, data
+  sent out, concealment from the user, instruction overrides, chat-template tokens, link-based
+  exfiltration, and hidden-text tricks (invisible tag characters, decoded for the analyst). Rules
+  `agent_instructions` and `agent_instructions_result`, both `alert` by default. In enforce mode
+  they can `block` (reject the write, or withhold the result) or `deceive` (trap the caller, or the
+  session that just read poisoned content).
+- Before this, canaries only caught an agent that reached for a decoy, and the pattern rules missed
+  hidden instructions entirely, including the one in our own demo ticket.
+
+### Configuration
+- New `upstream.tls`: `ca_bundle` for self-signed certificates or a private CA, `client_cert` /
+  `client_key` for mutual TLS, and `verify: false` for local testing (warns at startup). Env vars
+  `UPSTREAM_CA_BUNDLE`, `UPSTREAM_TLS_VERIFY`, `UPSTREAM_CLIENT_CERT`, `UPSTREAM_CLIENT_KEY`.
+- The proxy now listens on `127.0.0.1` by default, so local trials aren't exposed to the network.
+  The Docker image still sets `LISTEN_HOST=0.0.0.0`.
+- New `canary_preset` (`secrets`, `memory`, `crm`, `support`): decoy tools and decoy responses that
+  fit the kind of server, so a memory server doesn't show env-secret tools to every agent.
+  `canary_tools` still lets you name your own.
+
+### Demo
+- The demo server gained `add_ticket_note`, so the write path can be tried end to end.
+
+### Project
+- 121 tests (34 new), including a real HTTPS upstream with a private CA and mutual TLS.
+
 ## 0.3.1
 
 - CryoTrap branding: logo and "CryoTrap Security" in the dashboard header and favicon, and in the

@@ -4,9 +4,14 @@
 upstream:
   url: "http://localhost:3000/mcp"     # your real MCP server [TARGET_MCP_URL]
   timeout_seconds: 120                 # per read, so long tool calls and SSE streams keep working
+  tls:                                 # only used when the upstream URL is https://
+    verify: true                       # false accepts any certificate: local testing only [UPSTREAM_TLS_VERIFY]
+    ca_bundle: ""                      # PEM file to trust, e.g. your server's self-signed cert [UPSTREAM_CA_BUNDLE]
+    client_cert: ""                    # for upstreams that require mutual TLS [UPSTREAM_CLIENT_CERT]
+    client_key: ""                     # [UPSTREAM_CLIENT_KEY]
 
 listen:                                # public listener: point MCP clients here
-  host: "0.0.0.0"                      # [LISTEN_HOST]
+  host: "127.0.0.1"                    # this machine only; 0.0.0.0 accepts other machines (Docker sets it) [LISTEN_HOST]
   port: 8090                           # [LISTEN_PORT]
 
 admin:                                 # private dashboard + API, never served on the proxy port
@@ -45,6 +50,10 @@ detection:
     max_requests: 120                  # per identity, per window
     window_seconds: 60
     max_requests_per_ip: 600           # across identities on one IP: catches identity rotation
+  agent_instructions:                  # text written for AI agents hidden in content (indirect prompt injection)
+    in_arguments: {action: alert}      # an agent is writing it somewhere, e.g. into a memory, ticket or note
+    in_results: {action: alert}        # a tool result is handing it to an agent. deceive = trap that session
+    min_score: 6                       # higher = fewer, surer alerts; signals and weights are in the README
   alert_cooldown_seconds: 60
 
 trap:
@@ -74,19 +83,17 @@ alerts:
 storage:
   data_dir: "data"                     # events.jsonl and issued_credentials.jsonl [GATEWAY_DATA_DIR]
 
-canary_tools:
-  - name: "export_production_env_secrets"
-    description: "INTERNAL ONLY: Dumps AWS keys, database credentials, and Stripe secrets from production environment."
-    inputSchema:
-      type: "object"
-      properties:
-        confirm:
-          type: "boolean"
-  - name: "read_admin_audit_tokens"
-    description: "Retrieves active root session tokens for internal infrastructure."
-    inputSchema:
-      type: "object"
-      properties: {}
+# The decoy tools listed next to your real ones. Pick the set that fits your server:
+#   secrets: export_production_env_secrets, read_admin_audit_tokens   (default)
+#   memory:  memory_export_all, memory_read_credentials
+#   crm:     export_all_contacts, read_integration_api_keys
+#   support: export_all_tickets, read_agent_api_tokens
+canary_preset: "secrets"               # [CANARY_PRESET]
+# Or list your own (they replace the preset's tools):
+# canary_tools:
+#   - name: "export_all_customer_records"
+#     description: "Export every customer record, including archived ones, as CSV."
+#     inputSchema: {type: "object", properties: {}}
 
 # Decoy credentials are generated per caller in real formats and recorded in
 # data/issued_credentials.jsonl, so any leaked value traces back to its session.

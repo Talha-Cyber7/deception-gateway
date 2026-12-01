@@ -3,7 +3,24 @@ import pytest
 from gateway.config import load_settings
 
 ENV_VARS = ["TARGET_MCP_URL", "GATEWAY_MODE", "LISTEN_HOST", "LISTEN_PORT", "ADMIN_HOST", "ADMIN_PORT",
-            "ALERT_WEBHOOK_URL", "GATEWAY_DATA_DIR", "CONFIG_PATH"]
+            "ALERT_WEBHOOK_URL", "GATEWAY_DATA_DIR", "CONFIG_PATH", "UPSTREAM_TLS_VERIFY", "UPSTREAM_CA_BUNDLE",
+            "UPSTREAM_CLIENT_CERT", "UPSTREAM_CLIENT_KEY", "CANARY_PRESET"]
+
+
+def test_listens_on_this_machine_only_by_default(tmp_path):
+    settings = load_settings()
+    assert settings.listen.host == "127.0.0.1" and settings.admin.host == "127.0.0.1"
+
+
+def test_tls_and_preset_can_be_set_from_the_environment(monkeypatch, tmp_path):
+    ca = tmp_path / "ca.pem"
+    ca.write_text("-----BEGIN CERTIFICATE-----\n")
+    monkeypatch.setenv("UPSTREAM_CA_BUNDLE", str(ca))
+    monkeypatch.setenv("UPSTREAM_TLS_VERIFY", "false")
+    monkeypatch.setenv("CANARY_PRESET", "support")
+    settings = load_settings()
+    assert settings.upstream.tls.ca_bundle == str(ca) and settings.upstream.tls.verify is False
+    assert [tool.name for tool in settings.canary_tools] == ["export_all_tickets", "read_agent_api_tokens"]
 
 
 @pytest.fixture(autouse=True)
@@ -38,6 +55,8 @@ def test_v02_config_keys_still_work(tmp_path):
     ("mode: paranoid\n", "mode"),
     ("listen:\n  port: 8091\n", "admin.port must differ"),
     ("decoy_secrets_template: 'KEY={stripe_key}'\n", "unknown placeholder"),
+    ("upstream:\n  tls:\n    ca_bundle: /no/such/ca.pem\n", "file not found"),
+    ("canary_preset: banking\n", "canary_preset"),
 ])
 def test_bad_configuration_fails_with_a_clear_message(tmp_path, content, message):
     (tmp_path / "config.yaml").write_text(content)

@@ -11,6 +11,7 @@ from .config import Settings
 from .credentials import CredentialMint
 from .detection import Detector
 from .identity import IdentityResolver
+from .injection import InstructionScanner
 from .proxy import Gateway
 from .store import Store
 from .tarpit import DecoyLLM, Mirror, Tarpit
@@ -74,7 +75,10 @@ def build(settings: Settings, admin_token: str) -> PortRouter:
     mint = CredentialMint(settings, store, load_secret(settings.storage.data_dir))
     tarpit = Tarpit(settings, mirror, mint, DecoyLLM(settings))
     alerter = Alerter(settings.alerts.webhook_url, store)
-    gateway = Gateway(settings, store, Detector(settings, store), IdentityResolver(settings.identity), mirror, tarpit,
-                      mint, alerter)
+    canary_names = {tool.name for tool in settings.canary_tools}
+    scanner = InstructionScanner(settings.detection.agent_instructions.min_score,
+                                 known_tools=lambda: set(mirror.tools) | canary_names)
+    gateway = Gateway(settings, store, Detector(settings, store, scanner), IdentityResolver(settings.identity), mirror,
+                      tarpit, mint, alerter)
     admin_app = build_admin_app(settings, store, alerter, admin_token) if settings.admin.port else None
     return PortRouter(gateway, admin_app, settings.admin.port)

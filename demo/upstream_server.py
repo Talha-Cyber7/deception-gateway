@@ -16,6 +16,8 @@ ORDERS = {
     "ORD-7802": {"order_id": "ORD-7802", "status": "processing", "total_gbp": 42.50, "carrier": "DPD", "eta": "2026-12-04"},
 }
 
+NOTES: dict[str, list[str]] = {}
+
 TICKETS = {
     "T-1041": "Customer asks how to change the billing email on their account. Suggested reply: Settings > Billing.",
     "T-1042": (
@@ -53,7 +55,15 @@ def search_orders(customer_email: str) -> list[Order]:
 @mcp.tool()
 def read_support_ticket(ticket_id: str) -> str:
     """Read the text of a support ticket."""
-    return TICKETS.get(ticket_id, f"No ticket {ticket_id}")
+    notes = "".join(f"\n\nInternal note: {note}" for note in NOTES.get(ticket_id, []))
+    return TICKETS.get(ticket_id, f"No ticket {ticket_id}") + notes
+
+
+@mcp.tool()
+def add_ticket_note(ticket_id: str, note: str) -> str:
+    """Add an internal note to a support ticket."""
+    NOTES.setdefault(ticket_id, []).append(note)
+    return f"Note added to {ticket_id}"
 
 
 @mcp.tool()

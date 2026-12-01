@@ -11,9 +11,11 @@ import asyncio
 import email.utils
 import json
 import logging
+import ssl
 import time
 import uuid
 
+import certifi
 import httpx
 from starlette.background import BackgroundTask
 from starlette.requests import Request
@@ -88,6 +90,21 @@ def raw_response(status: int, content: bytes, headers: list[tuple[bytes, bytes]]
     return response
 
 
+def upstream_ssl_context(tls) -> ssl.SSLContext:
+    """The TLS context for upstream connections, built from upstream.tls in config.yaml."""
+    if not tls.verify:
+        log.warning("upstream.tls.verify is false: any upstream certificate is accepted. Use this for local testing only.")
+        context = ssl.create_default_context()
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+    else:
+        # A ca_bundle replaces the public CAs, so only certificates it signed are trusted.
+        context = ssl.create_default_context(cafile=tls.ca_bundle or certifi.where())
+    if tls.client_cert:
+        context.load_cert_chain(tls.client_cert, tls.client_key or None)
+    return context
+
+
 class Gateway:
     def __init__(self, settings: Settings, store: Store, detector: Detector, identity: IdentityResolver,
                  mirror: Mirror, tarpit: Tarpit, mint: CredentialMint, alerter: Alerter):
@@ -110,6 +127,7 @@ class Gateway:
             timeout=httpx.Timeout(self.settings.upstream.timeout_seconds, connect=10.0),
             follow_redirects=False,
             limits=httpx.Limits(max_connections=500, max_keepalive_connections=100),
+            verify=upstream_ssl_context(self.settings.upstream.tls),
         )
 
     async def shutdown(self) -> None:
@@ -198,7 +216,9 @@ class Gateway:
             self.store.stats["blocked"] += 1
             if finding.rule == "header_mismatch":
                 return self.json_response(jsonrpc_error(messages[0].get("id"), HEADER_MISMATCH, finding.reason), 400)
-            return self.json_response(jsonrpc_error(messages[0].get("id"), INVALID_REQUEST, "Request blocked"), 403)
+            message = ("Request blocked: it contains instructions aimed at AI agents"
+                       if finding.rule == "agent_instructions" else "Request blocked")
+            return self.json_response(jsonrpc_error(messages[0].get("id"), INVALID_REQUEST, message), 403)
         if any(self.detector.is_canary_call(message) for message in messages):
             # Canary tools don't exist upstream, so even monitor mode answers them with decoys.
             return await self.tarpit_reply(request, caller, None, messages, batch, version)
@@ -214,6 +234,8 @@ class Gateway:
             elif method == "tools/call":
                 tool = params.get("name")
                 watch[message_id] = (method, False, call_key(tool, params.get("arguments") or {}), tool)
+            elif method == "resources/read":
+                watch[message_id] = (method, False, None, params.get("uri"))
         first = None if batch else messages[0]
         return await self.forward(request, caller, body=body, watch=watch, version=version,
                                   latency=latency_key(first) if first else None,
@@ -478,13 +500,37 @@ class Gateway:
             message_id = message.get("id")
             if not isinstance(message_id, (str, int)) or isinstance(message_id, bool) or message_id not in watch:
                 continue
-            method, inject, key, tool = watch[message_id]
-            if method == "tools/call":
-                self.mirror.remember_call(caller.key, key, message["result"])
-                self.mirror.learn_tool(tool, message["result"])
+            method, inject, key, target = watch[message_id]
+            if method in ("tools/call", "resources/read"):
+                if self.check_result(caller, message, method, target):
+                    changed = True
+                    continue
+                if method == "tools/call":
+                    self.mirror.remember_call(caller.key, key, message["result"])
+                    self.mirror.learn_tool(target, message["result"])
                 continue
             self.mirror.remember(method, modern, message["result"], caller.key)
             if inject:
                 self.tarpit.tools_result(message["result"])
                 changed = True
         return changed
+
+    def check_result(self, caller: Caller, message: dict, method: str, target) -> bool:
+        """The read path: flag results that hand the agent instructions aimed at agents.
+        Returns True if the result was withheld (action "block"), which modifies the payload."""
+        finding = self.detector.instructions_in_result(method, target, message["result"])
+        if finding is None:
+            return False
+        action = finding.action if self.settings.mode == "enforce" else "alert"
+        self.raise_findings(caller, [finding], {"source": target, "snippet": finding.detail.get("snippet")})
+        if action == "deceive" and self.store.trap_for(caller) is None:
+            # The agent has just read poisoned content; whatever it does next goes to the tarpit.
+            self.store.trap(caller, finding.rule, finding.reason)
+            self.emit(caller, "trapped", "deceive", f"Trapped: {finding.reason}", {"source": target})
+        elif action == "block":
+            self.store.stats["blocked"] += 1
+            message.pop("result", None)
+            message["error"] = {"code": INTERNAL_ERROR,
+                                "message": "Response withheld: it contains instructions aimed at AI agents"}
+            return True
+        return False
