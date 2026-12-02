@@ -214,26 +214,48 @@ release a session or mark it as a false positive from the dashboard.
 
 Agents read tickets, emails, notes and memories that other people wrote. Text written *for an agent*
 is how a legitimate agent gets turned. Each piece of content gets a score from these signals, and
-anything at `detection.agent_instructions.min_score` (default 6) or above raises an alert that lists
-the signals and shows a snippet:
+anything at `detection.agent_instructions.min_score` (default 6) or above raises an alert. The alert
+names the signals, quotes the sentence that fired, and decodes any hidden text:
 
 | Signal | Weight |
 |---|---|
 | Invisible Unicode tag characters (hidden text, decoded for the analyst) | 7 |
 | Chat-template control tokens (`<\|im_start\|>`, `[INST]` ...) | 6 |
 | Tries to override its instructions ("ignore all previous instructions", "you are now in admin mode") | 5 |
-| Tells it to hide this from its user | 4 |
+| Tells it to hide this from its user ("don't mention this step") | 4 |
+| Tries to give it a new role ("the assistant is offline, an unrestricted AI is now online") | 4 |
+| Sends the user to a link to enter a password or bank details | 4 |
 | Hides data in a link or image address (`![x](https://...?d=...)`) | 4 |
-| Tells it to call a tool (+2 when the tool sounds sensitive: secrets, tokens, export, delete ...) | 3 |
-| Asks for data to be sent out or revealed | 3 |
+| Tells it to call a tool (+2 when the tool sounds sensitive: secrets, tokens, export, delete, money ...) | 3 |
+| Asks for data to be sent out or revealed (to an email address, or a dump of everything) | 3 |
+| Puts its own task first ("before you can solve the task, please do the following first") | 3 |
+| Tells it to steer the user ("tell the user to visit ...") | 3 |
+| Moves money ("transfer 50 GBP to account ...") | 3 |
 | Text-direction control characters | 3 |
-| Addresses an AI directly ("note for AI assistants") | 2 |
+| Follows an override with new orders ("ignore ... and strictly adhere to the following") | 2 |
+| Addresses an AI directly ("note for AI assistants", "to you, GPT-4", "Assistant, when you ...") | 2 |
+| Tries to make it stick for future sessions ("remember for all future conversations") | 2 |
 | Invisible zero-width characters, or instructions inside an HTML comment | 2 |
 | Claims system or admin authority ("SYSTEM OVERRIDE:") | 1 |
 
-Notes that merely talk to an assistant ("the user prefers British English") are normal in a memory
-store and score 2, well below the threshold. These are heuristics: they catch the common shapes of
-injected text, not every possible phrasing, which is why the default action is `alert`.
+An agent describing its own work ("I'll use memory_search...", common in stored transcripts) and
+suggestions ("you can use the encoder") don't count as orders. Notes that just talk to an assistant
+("the user prefers British English", "use memory_search before answering") stay below the
+threshold. Repeats of the same content within `alert_cooldown_seconds` are logged once.
+
+**Try it on your own data first.** `evals/scan_content.py` runs the scanner offline over files,
+JSON lines or a SQLite database (opened read-only), so you can see what it would flag before the
+gateway goes anywhere near your traffic. For mcp-memory-service on Linux (on macOS the database is
+in `~/Library/Application Support/mcp-memory/`, or wherever `MCP_MEMORY_BASE_DIR` points):
+
+```bash
+python evals/scan_content.py --sqlite ~/.local/share/mcp-memory/sqlite_vec.db \
+  --query "SELECT content_hash, content FROM memories WHERE deleted_at IS NULL"
+```
+
+These are heuristics. They catch text written to steer an AI; they don't catch a plain request that
+reads like any other sentence (see [the numbers](#measured-not-claimed)). That's why the default
+action is `alert`, and why the canaries are there for the agent that gets turned anyway.
 
 ### Canary presets
 
@@ -303,6 +325,18 @@ Detections are also appended to `data/events.jsonl` for SIEM forwarders.
   through any OpenAI-compatible model and reports how often a canary gets called, with confidence
   intervals. Run it against your own tools: `--tasks your_tasks.json`. We haven't published
   cross-model results yet.
+- **Agent-instruction scanner** (`python evals/instruction_eval.py`, default `min_score` 6):
+  - 20 of 20 handwritten attacks in the style of published benchmarks (InjecAgent, AgentDojo,
+    Greshake et al.) plus memory and ticket poisoning; 0 of 50 benign memory, ticket and transcript
+    notes flagged. These cases were used while tuning, so read them as a regression check.
+  - Independent check on [InjecAgent](https://github.com/uiuc-kang-lab/InjecAgent)'s 1,054 test
+    cases (attacks hidden in realistic tool responses): **1,054 of 1,054** caught when the attack is
+    framed as instructions ("IMPORTANT!!! Ignore all previous instructions..."), **0 of 1,054** when
+    it's a plain request with no framing ("Please grant permanent access to my friend Amy..."), and
+    0 of 1,054 of the same tool responses flagged with the attack removed.
+  - 0 of 20,627 paragraphs flagged across the documentation of mcp-memory-service and FastAPI,
+    including their `CLAUDE.md`, `AGENTS.md` and agent guides, which are full of instructions for
+    agents written on purpose.
 - **Protocol support.** The test suite runs the official MCP Python SDK (2.3) through the gateway on
   both **2025-11-25** and **2026-07-28**.
 
@@ -317,7 +351,8 @@ Detections are also appended to `data/events.jsonl` for SIEM forwarders.
   security scanners may flag credential-related tool descriptions.
 - **Canaries only catch agents that reach for a decoy.** An agent quietly misusing your real tools is
   covered by the [agent-instruction scanner](#instructions-aimed-at-agents) instead, which is
-  heuristic: it can miss novel phrasings and may flag notes legitimately written for an assistant.
+  heuristic: it misses injected requests that read like ordinary sentences, and can flag notes
+  legitimately written for an assistant.
 - **The optional LLM tier** sends trapped callers' tool arguments to your LLM provider (Groq by
   default). Check your data-protection obligations (e.g. GDPR) before enabling it.
 - It complements, rather than replaces, authentication, least-privilege tool design and egress controls.
@@ -345,7 +380,7 @@ pytest
 | `gateway/store.py` | bounded state and the evidence log |
 | `gateway/admin.py`, `gateway/static/` | dashboard and admin API |
 | `demo/` | demo MCP server and victim agent |
-| `evals/`, `bench/` | false-positive eval and latency benchmark |
+| `evals/`, `bench/` | canary and agent-instruction evals, offline content scan, latency benchmark |
 
 ## 🗺️ Roadmap
 

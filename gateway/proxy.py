@@ -340,16 +340,22 @@ class Gateway:
         now = time.time()
         for finding in findings:
             if tracked:
-                if now - tracked.last_alert.get(finding.rule, 0) < cooldown:
+                # Content findings cool down per piece of content: each different poisoned note is its own evidence.
+                key = f"{finding.rule}:{finding.detail['fingerprint']}" if "fingerprint" in finding.detail else finding.rule
+                if now - tracked.last_alert.get(key, 0) < cooldown:
                     continue
-                tracked.last_alert[finding.rule] = now
+                if len(tracked.last_alert) > 512:
+                    tracked.last_alert = {k: t for k, t in tracked.last_alert.items() if now - t < cooldown}
+                tracked.last_alert[key] = now
             action = finding.action if self.settings.mode == "enforce" else "alert"
-            self.emit(caller, finding.rule, action, finding.reason, payload)
+            self.emit(caller, finding.rule, action, finding.reason, payload, finding.detail or None)
 
-    def emit(self, caller: Caller, rule: str, action: str, reason: str, payload) -> None:
+    def emit(self, caller: Caller, rule: str, action: str, reason: str, payload, detail: dict | None = None) -> None:
         event = {"time": iso(time.time()), "rule": rule, "action": action, "reason": reason, "mode": self.settings.mode,
                  "key": caller.key, "label": caller.label, "kind": caller.kind, "ip": caller.ip,
                  "payload": clip(payload, 4096) if payload is not None else None}
+        if detail:
+            event["detail"] = detail
         self.store.stats["alerts"] += 1
         self.store.add_event(event)
         self.alerter.send(event)

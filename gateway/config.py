@@ -28,6 +28,11 @@ class UpstreamTLS(_Strict):
     client_cert: str = ""   # PEM client certificate, for upstreams that require mutual TLS
     client_key: str = ""    # its private key, if not inside client_cert
 
+    @field_validator("ca_bundle", "client_cert", "client_key")
+    @classmethod
+    def _expand_home(cls, value: str) -> str:
+        return os.path.expanduser(value) if value else value
+
     @model_validator(mode="after")
     def _files_exist(self) -> UpstreamTLS:
         for field in ("ca_bundle", "client_cert", "client_key"):

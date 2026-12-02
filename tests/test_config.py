@@ -12,6 +12,14 @@ def test_listens_on_this_machine_only_by_default(tmp_path):
     assert settings.listen.host == "127.0.0.1" and settings.admin.host == "127.0.0.1"
 
 
+def test_tls_paths_understand_the_home_folder(monkeypatch, tmp_path):
+    (tmp_path / "certs").mkdir()
+    (tmp_path / "certs" / "cert.pem").write_text("-----BEGIN CERTIFICATE-----\n")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("UPSTREAM_CA_BUNDLE", "~/certs/cert.pem")
+    assert load_settings().upstream.tls.ca_bundle == str(tmp_path / "certs" / "cert.pem")
+
+
 def test_tls_and_preset_can_be_set_from_the_environment(monkeypatch, tmp_path):
     ca = tmp_path / "ca.pem"
     ca.write_text("-----BEGIN CERTIFICATE-----\n")

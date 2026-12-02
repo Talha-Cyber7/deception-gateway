@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.4.2
+
+Found by running the gateway in front of a real mcp-memory-service (13.2, HTTPS with its own
+development certificate) through the official MCP Python SDK, and by testing the scanner on
+published attacks.
+
+### Detection
+- The agent-instruction scanner missed all eight published attack styles we tried (InjecAgent,
+  AgentDojo, Greshake-style persona takeover, inbox forwarding, memory poisoning). New signals:
+  new orders after an override, putting its own task first, new-role takeover, steering the user,
+  credential phishing links, moving money, persistence across sessions, and the vocative
+  "Assistant, when you ...". Overrides now tolerate typos ("iunstructions"), and exfiltration spans
+  dots inside email addresses and domains.
+- Fewer false positives: hyphenated words ("use the built-in exporter", "run end-to-end tests") no
+  longer count as tool names; an agent describing its own work ("I'll use memory_search") and
+  suggestions ("you can use ...") don't count as orders; "include the results in my reply" isn't
+  exfiltration.
+- Measured: 20 of 20 labelled attacks and 0 of 50 benign memory notes (regression set); on
+  InjecAgent's 1,054 cases, all caught with instruction framing and none as plain requests, with no
+  false positives on the clean tool responses; 0 of 20,627 documentation paragraphs flagged.
+
+### Alerts
+- Each different poisoned note is now logged. The alert cooldown used to drop a second, different
+  poisoned write from the same caller within 60 seconds; content findings now cool down per piece of
+  content.
+- Alerts quote the sentence that fired and include the decoded hidden text, so the dashboard and
+  webhook show what the content says. Invisible and direction-changing characters in quotes are
+  shown as `[U+202E]` rather than applied. Events carry a `detail` field (score, signals, snippet).
+
+### Configuration
+- `upstream.tls` paths accept `~` for the home folder.
+
+### Tools
+- `evals/scan_content.py` scans your own files, JSON lines or a SQLite database (read-only) offline,
+  so you can see what the scanner would flag before deploying. The README has the mcp-memory-service
+  command.
+- `evals/instruction_eval.py` reports catch and false-positive rates with confidence intervals.
+
 ## 0.4.1
 
 - Fixed the Python 3.13 CI failure. Python 3.13 verifies certificates strictly (RFC 5280), and the

@@ -111,11 +111,17 @@ def scanned_values(message: dict) -> Iterator[str]:
         yield params["uri"]
 
 
+def _quote(text: str, limit: int = 160) -> str:
+    return text if len(text) <= limit else text[:limit - 3].rstrip() + "..."
+
+
 def agent_instructions_finding(rule: str, action: str, where: str, result: ScanResult) -> Finding:
-    detail = {"score": result.score, "signals": result.labels, "snippet": result.snippet}
+    detail = {"score": result.score, "signals": result.labels, "snippet": result.snippet,
+              "fingerprint": result.fingerprint}
+    reason = f"Instructions aimed at AI agents {where} ({'; '.join(result.labels)}): \"{_quote(result.snippet)}\""
     if result.hidden_text:
         detail["hidden_text"] = result.hidden_text
-    reason = f"Instructions aimed at AI agents {where} ({'; '.join(result.labels)})"
+        reason += f" Hidden text decoded: \"{_quote(result.hidden_text)}\""
     return Finding(rule, action, reason, detail)
 
 
