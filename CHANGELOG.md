@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.1
+
+- Fixed the Python 3.13 CI failure. Python 3.13 verifies certificates strictly (RFC 5280), and the
+  private CA the TLS tests generated lacked the key identifiers a real CA adds. The gateway itself
+  was unaffected; the test certificates now include them.
+- New test: a development certificate made with the `openssl` command, as MCP servers such as
+  mcp-memory-service create theirs, is rejected by default and trusted through `upstream.tls.ca_bundle`.
+- When the upstream's certificate isn't trusted, the log now says how to fix it.
+- CI and release workflows use the current major versions of their actions (Node 24).
+
 ## 0.4.0
 
 Prompted by a careful code review from the maintainer of mcp-memory-service. Thank you, Heinrich.

@@ -1,6 +1,7 @@
 """Upstreams over HTTPS with a private certificate authority, including mutual TLS."""
 import datetime
 import ipaddress
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -22,11 +23,15 @@ def _name(common_name):
 
 
 def _cert(subject, issuer, public_key, signing_key, *, ca=False, server=False):
+    # Key identifiers as a real CA adds them: Python 3.13+ verifies strictly (RFC 5280) and rejects chains without.
     now = datetime.datetime.now(datetime.timezone.utc)
     builder = (x509.CertificateBuilder().subject_name(subject).issuer_name(issuer).public_key(public_key)
                .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(minutes=5))
                .not_valid_after(now + datetime.timedelta(days=1))
-               .add_extension(x509.BasicConstraints(ca=ca, path_length=None), critical=True))
+               .add_extension(x509.BasicConstraints(ca=ca, path_length=None), critical=True)
+               .add_extension(x509.SubjectKeyIdentifier.from_public_key(public_key), critical=False)
+               .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(signing_key.public_key()),
+                              critical=False))
     if ca:
         builder = builder.add_extension(x509.KeyUsage(digital_signature=True, key_cert_sign=True, crl_sign=True,
                                                       content_commitment=False, key_encipherment=False,
@@ -67,14 +72,14 @@ def pki(tmp_path_factory):
             "client_key": _write(folder / "client.key", key=client_key)}
 
 
-def _https_upstream(tmp_path_factory, pki, require_client_cert=False):
+def _https_upstream(tmp_path_factory, cert, key, client_ca=None):
     port = free_port()
     log_path = tmp_path_factory.mktemp("https") / "upstream.log"
     command = [sys.executable, "-m", "uvicorn", "tls_upstream:app", "--app-dir", str(Path(__file__).parent),
-               "--host", "127.0.0.1", "--port", str(port), "--ssl-keyfile", pki["server_key"],
-               "--ssl-certfile", pki["server_cert"], "--timeout-graceful-shutdown", "1"]
-    if require_client_cert:
-        command += ["--ssl-ca-certs", pki["ca"], "--ssl-cert-reqs", "2"]
+               "--host", "127.0.0.1", "--port", str(port), "--ssl-keyfile", key, "--ssl-certfile", cert,
+               "--timeout-graceful-shutdown", "1"]
+    if client_ca:
+        command += ["--ssl-ca-certs", client_ca, "--ssl-cert-reqs", "2"]
     with open(log_path, "w") as log:
         proc = subprocess.Popen(command, env=clean_env(), stdout=log, stderr=subprocess.STDOUT)
     wait_for_port(port, proc, log_path)
@@ -92,15 +97,33 @@ def _stop(proc):
 
 @pytest.fixture(scope="module")
 def https_upstream(tmp_path_factory, pki):
-    proc, url = _https_upstream(tmp_path_factory, pki)
+    proc, url = _https_upstream(tmp_path_factory, pki["server_cert"], pki["server_key"])
     yield url
     _stop(proc)
 
 
 @pytest.fixture(scope="module")
 def mtls_upstream(tmp_path_factory, pki):
-    proc, url = _https_upstream(tmp_path_factory, pki, require_client_cert=True)
+    proc, url = _https_upstream(tmp_path_factory, pki["server_cert"], pki["server_key"], client_ca=pki["ca"])
     yield url
+    _stop(proc)
+
+
+@pytest.fixture(scope="module")
+def openssl_upstream(tmp_path_factory):
+    """A development certificate made with the openssl CLI, as many MCP servers do (this is mcp-memory-service's
+    command), served over HTTPS. Yields (url, cert)."""
+    if shutil.which("openssl") is None:
+        pytest.skip("the openssl command isn't installed")
+    folder = tmp_path_factory.mktemp("openssl")
+    key, cert = str(folder / "key.pem"), str(folder / "cert.pem")
+    subprocess.run(["openssl", "genrsa", "-out", key, "2048"], check=True, capture_output=True)
+    subprocess.run(["openssl", "req", "-new", "-x509", "-key", key, "-out", cert, "-days", "365",
+                    "-subj", "/C=US/ST=Local/L=Local/O=MCP Memory Service/CN=memory.local",
+                    "-addext", "subjectAltName=DNS:memory.local,DNS:localhost,DNS:*.local,IP:127.0.0.1,IP:::1"],
+                   check=True, capture_output=True)
+    proc, url = _https_upstream(tmp_path_factory, cert, key)
+    yield url, cert
     _stop(proc)
 
 
@@ -111,6 +134,7 @@ def tools(gateway):
 def test_a_private_certificate_is_rejected_by_default(start_gateway, https_upstream):
     gateway = start_gateway(https_upstream)
     assert tools(gateway).status_code == 502, "an unknown certificate authority must not be trusted silently"
+    assert "set upstream.tls.ca_bundle" in gateway.logs(), "the log says how to fix it"
 
 
 def test_ca_bundle_trusts_a_private_certificate(start_gateway, https_upstream, pki):
@@ -119,6 +143,14 @@ def test_ca_bundle_trusts_a_private_certificate(start_gateway, https_upstream, p
     assert response.status_code == 200
     names = [tool["name"] for tool in response.json()["result"]["tools"]]
     assert "store_memory" in names and "export_production_env_secrets" in names
+
+
+def test_ca_bundle_trusts_an_openssl_self_signed_certificate(start_gateway, openssl_upstream):
+    url, cert = openssl_upstream
+    assert tools(start_gateway(url)).status_code == 502
+    response = tools(start_gateway(url, upstream={"tls": {"ca_bundle": cert}}))
+    assert response.status_code == 200
+    assert "store_memory" in [tool["name"] for tool in response.json()["result"]["tools"]]
 
 
 def test_verify_false_works_but_warns(start_gateway, https_upstream):

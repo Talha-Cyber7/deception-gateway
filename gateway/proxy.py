@@ -406,6 +406,9 @@ class Gateway:
             return self.upstream_failure(request, body, 504, "Upstream MCP server timed out")
         except httpx.HTTPError as exc:
             log.warning("upstream unavailable: %s %s (%s)", request.method, url, exc)
+            if "CERTIFICATE_VERIFY_FAILED" in str(exc):
+                log.warning("the upstream's certificate isn't trusted. If it's self-signed or from a private CA, "
+                            "set upstream.tls.ca_bundle to it (README: Upstream over HTTPS)")
             return self.upstream_failure(request, body, 502, "Upstream MCP server unavailable")
 
         resp_headers = [(name, value) for name, value in upstream.headers.raw if name.lower() not in HOP_BY_HOP]
